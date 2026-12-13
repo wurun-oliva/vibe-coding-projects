@@ -10,9 +10,9 @@ const interestBrowser = document.getElementById('interestBrowser');
 if (!wrap || !canvas || !interestBrowser) throw new Error('gallery elements missing');
 const interestButtons = Array.from(interestBrowser.querySelectorAll('button[aria-controls]'));
 
-// 移动端 / 微信内置浏览器：降低材质复杂度（MeshPhysicalMaterial 的 sheen/clearcoat 在部分 GPU/WebView 上兼容性差）
+// 移动端和微信内置浏览器限制像素比及帧率。
 const ua = navigator.userAgent;
-const useLightMat = /Android|iPhone|iPad|iPod|MicroMessenger/i.test(ua);
+const isMobile = /Android|iPhone|iPad|iPod|MicroMessenger/i.test(ua);
 
 // 容器尺寸
 function getSize() {
@@ -33,7 +33,7 @@ camera.lookAt(0, 0, 0);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setSize(w, h);
 // 性能优化：限制像素比。桌面 1.5 封顶；移动端/微信 1.2（高 DPR 折叠屏掉帧明显）
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, useLightMat ? 1.2 : 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.2 : 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
@@ -57,111 +57,44 @@ controls.minPolarAngle = Math.PI * 0.15;
 controls.maxPolarAngle = Math.PI * 0.55;
 controls.autoRotate = false;
 
-/* 灯光 */
-scene.add(new THREE.AmbientLight(0x3a2a1a, 0.8));
-const keyLight = new THREE.DirectionalLight(0xfff0e0, 2.0);
-keyLight.position.set(3, 5, 4);
-scene.add(keyLight);
-const fillLight = new THREE.DirectionalLight(0xfff0e0, 0.6);
-fillLight.position.set(-3, 2, 2);
-scene.add(fillLight);
-const rimLight = new THREE.DirectionalLight(0x00ffff, 0.4);
-rimLight.position.set(0, -2, -3);
-scene.add(rimLight);
-const underGlow = new THREE.PointLight(0x8A2BE2, 0.6, 8);
-underGlow.position.set(0, -2, 0);
-scene.add(underGlow);
+/* 中心章鱼 · 柔光和冷色轮廓光 */
+scene.add(new THREE.HemisphereLight(0xfff1fc, 0xffc4bc, 1.35));
+function addLight(color, intensity, x, y, z) {
+  const light = new THREE.DirectionalLight(color, intensity);
+  light.position.set(x, y, z);
+  scene.add(light);
+}
+addLight(0xfff3df, 2.15, -4, 6, 4);
+addLight(0xffe6f0, 0.75, 4, 2, 3);
+addLight(0x9edbff, 3.1, 4, 4, -3);
+addLight(0xffafcb, 1.5, -4, 1, -3);
 
-/* 中心章鱼 GLB */
 const octopus = new THREE.Group();
 scene.add(octopus);
-const gltfLoader = new GLTFLoader();
-let octopusMesh = null;
-
-gltfLoader.load(
-  'octopus-new.glb',
-  (gltf) => {
-    const model = gltf.scene;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let mixer = null;
+new GLTFLoader().load(
+  'octopus-new.glb?v=3',
+  ({scene: model, animations}) => {
+    // 保留 GLB 内的顶点色、眼睛高光和吸盘材质。只对主角关闭场景雾及色调映射。
     model.traverse((child) => {
-      if (child.isMesh) {
-        const oldMat = child.material;
-        ['map', 'emissiveMap', 'roughnessMap', 'normalMap'].forEach((key) => {
-          if (oldMat[key]) {
-            oldMat[key].colorSpace = THREE.SRGBColorSpace;
-            oldMat[key].needsUpdate = true;
-          }
-        });
-        let mat;
-        if (useLightMat) {
-          // 移动端/微信：MeshStandardMaterial，去掉 sheen/clearcoat，兼容性优先
-          mat = new THREE.MeshStandardMaterial({
-            map: oldMat.map || null,
-            color: oldMat.color || new THREE.Color(0xffffff),
-            normalMap: oldMat.normalMap || null,
-            roughnessMap: oldMat.roughnessMap || null,
-            roughness: 0.55,
-            metalness: 0.0,
-          });
-          ['map', 'normalMap', 'roughnessMap'].forEach((key) => {
-            if (mat[key]) {
-              mat[key].colorSpace = THREE.SRGBColorSpace;
-              mat[key].needsUpdate = true;
-            }
-          });
-          if (mat.map) {
-            mat.emissiveMap = mat.map;
-            mat.emissive = new THREE.Color(0xFF7710);
-            mat.emissiveIntensity = 0.3;
-          }
-        } else {
-          // 桌面端：保留毛茸茸质感（MeshPhysicalMaterial + sheen/clearcoat）
-          mat = new THREE.MeshPhysicalMaterial({
-            map: oldMat.map || null,
-            color: oldMat.color || new THREE.Color(0xffffff),
-            normalMap: oldMat.normalMap || null,
-            roughnessMap: oldMat.roughnessMap || null,
-          });
-          ['map', 'normalMap', 'roughnessMap'].forEach((key) => {
-            if (mat[key]) {
-              mat[key].colorSpace = THREE.SRGBColorSpace;
-              mat[key].needsUpdate = true;
-            }
-          });
-          mat.roughness = 0.55;
-          mat.metalness = 0.0;
-          mat.sheen = 1.0;
-          mat.sheenColor = new THREE.Color(0xFFB380);
-          mat.sheenRoughness = 0.35;
-          mat.clearcoat = 0.4;
-          mat.clearcoatRoughness = 0.5;
-          if (mat.map) {
-            mat.emissiveMap = mat.map;
-            mat.emissive = new THREE.Color(0xFF7710);
-            mat.emissiveIntensity = 0.4;
-          }
-        }
-        mat.transparent = true;
-        mat.opacity = 0.92;
-        mat.depthWrite = true;
-        mat.needsUpdate = true;
-        child.material = mat;
-      }
+      if (!child.isMesh) return;
+      child.material.toneMapped = false;
+      child.material.fog = false;
     });
-    const box = new THREE.Box3().setFromObject(model);
-    const size = new THREE.Vector3();
-    box.getSize(size);
-    const center = new THREE.Vector3();
-    box.getCenter(center);
-    model.position.sub(center);
-    const maxDim = Math.max(size.x, size.y, size.z);
-    const scale = 5.2 / maxDim;
-    model.scale.setScalar(scale);
-    model.position.y = -1.0;
+    const box = new THREE.Box3().setFromObject(model, true);
+    const size = box.getSize(new THREE.Vector3());
+    const fit = 5.25 / Math.max(size.x, size.y, size.z);
+    model.scale.setScalar(fit);
+    box.getCenter(model.position).multiplyScalar(-fit);
     octopus.add(model);
-    octopusMesh = model;
+    if (animations.length) {
+      mixer = new THREE.AnimationMixer(model);
+      mixer.clipAction(animations[0]).play();
+    }
     wrap.classList.add('is-3d-ready');
   },
-  (xhr) => { console.log(`章鱼加载: ${(xhr.loaded / xhr.total * 100).toFixed(1)}%`); },
+  undefined,
   (err) => {
     console.error('章鱼 GLB 加载失败，已降级为静态展示:', err);
   }
@@ -238,19 +171,27 @@ canvas.addEventListener('click', (e) => {
   interestBrowser.scrollIntoView({ block: 'nearest' });
 });
 
-/* 阴影 */
+/* 悬浮投影 */
+const shadowCanvas = document.createElement('canvas');
+shadowCanvas.width = shadowCanvas.height = 128;
+const ctx = shadowCanvas.getContext('2d');
+const falloff = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+falloff.addColorStop(0, 'rgba(0,0,10,0.92)');
+falloff.addColorStop(1, 'rgba(0,0,10,0)');
+ctx.fillStyle = falloff;
+ctx.fillRect(0, 0, 128, 128);
 const shadowMat = new THREE.MeshBasicMaterial({
-  color: 0x000010, transparent: true, opacity: 0.45, depthWrite: false,
+  map: new THREE.CanvasTexture(shadowCanvas),
+  transparent: true, depthWrite: false, toneMapped: false,
 });
-const shadowGeo = new THREE.CircleGeometry(2.0, 32);
-const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 4.5), shadowMat);
 shadow.rotation.x = -Math.PI / 2;
-shadow.position.y = -2.0;
+shadow.position.y = -2.55;
 scene.add(shadow);
 
 /* 动画循环：帧率自适应（桌面 60 FPS / 移动端 40 FPS，低端设备自动降帧），
    通过跳过帧减轻 GPU 负担，避免微信 WebView 掉帧 */
-const TARGET_FPS = useLightMat ? 40 : 60;
+const TARGET_FPS = isMobile ? 40 : 60;
 const FRAME_MS = 1000 / TARGET_FPS;
 const clock = new THREE.Clock();
 let _lastFrame = performance.now();
@@ -278,15 +219,15 @@ function animate(now) {
     hoveredMesh = newHovered;
     canvas.style.cursor = newHovered ? 'pointer' : 'grab';
   }
-  if (octopusMesh) {
-    octopus.rotation.y = t * 0.25;
-    octopus.position.y = Math.sin(t * 0.9) * 0.4;
-    const breath = 1.0 + Math.sin(t * 1.8) * 0.06;
-    octopus.scale.setScalar(breath);
-  }
-  shadow.scale.setScalar(1.0 + Math.sin(t * 0.9) * 0.05);
-  shadowMat.opacity = 0.4 + Math.sin(t * 0.9) * 0.05;
+  // 保持正面朝向访客，仍可用 OrbitControls 自由拖动查看背面。
+  const phase = reducedMotion.matches ? 0 : t;
+  const bob = Math.sin(phase * 1.12);
+  octopus.rotation.set(-0.095, 0.045 + 0.13 * Math.sin(phase * 0.55), 0.038 * Math.sin(phase * 0.84));
+  octopus.position.y = 0.21 + 0.13 * bob;
+  if (mixer && !reducedMotion.matches) mixer.update(Math.min(dt / 1000, 0.1));
+  shadow.scale.setScalar(1 - 0.055 * bob);
+  shadowMat.opacity = 0.74 - 0.1 * bob;
   controls.update();
   renderer.render(scene, camera);
 }
-animate();
+requestAnimationFrame(animate);
